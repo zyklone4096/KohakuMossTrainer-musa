@@ -57,6 +57,7 @@ def tag() -> str:
 
 def apply() -> str:
     """Append `tag()` to torch's compile-cache key tag (idempotent); returns the tag."""
-    cfg = torch.compiler.config
-    cfg.cache_key_tag = with_tag(cfg.cache_key_tag, tag())
+    cfg = getattr(torch.compiler, "config", None)
+    if cfg is not None and hasattr(cfg, "cache_key_tag"):
+        cfg.cache_key_tag = with_tag(cfg.cache_key_tag, tag())
     return tag()

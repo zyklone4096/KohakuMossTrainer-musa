@@ -39,6 +39,7 @@ DEFAULT_PRIORITY: dict[str, tuple[str, ...]] = {
     "sm100": ("triton", "tilelang", "compile", "eager"),
     "sm120": ("triton", "tilelang", "compile", "eager"),
     "xpu": ("triton", "compile", "eager"),
+    "musa": ("eager",),
     "cpu": ("eager",),
 }
 CAUGHT = (BackendUnavailable, *LAUNCH_ERRORS)
@@ -370,6 +371,8 @@ def reset_priority() -> None:
 
 def _reason(name: str, query: OpQuery, device) -> str | None:
     """Why backend `name` cannot serve `query` on `device`, or None."""
+    if query.arch.kind == "musa" and name != "eager":
+        return "MUSA currently supports the eager backend"
     if name in _STATE.unavailable:
         return f"unavailable ({_STATE.unavailable[name]})"
     impl = _STATE.impls.get(query.op, {}).get(name)

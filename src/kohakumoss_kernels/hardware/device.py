@@ -15,7 +15,13 @@ from torch._guards import detect_fake_mode
 from kohakumoss_common.io import read_json, write_json_atomic
 from kohakumoss_common.log import get_logger
 from kohakumoss_kernels.hardware.arch import Arch, _cuda_arch, arch_of
-from kohakumoss_kernels.hardware.current import rng_kept, synchronize, with_index
+from kohakumoss_kernels.hardware.current import (
+    device_module,
+    on_device,
+    rng_kept,
+    synchronize,
+    with_index,
+)
 
 _UNWRITABLE: set[str] = set()
 log = get_logger(__name__)
@@ -79,6 +85,9 @@ class Device:
         """Cache key: card, arch, CUDA and torch versions."""
         cuda = torch.version.cuda or torch.version.hip or "none"
         name = self.name.replace(" ", "_").replace("/", "_")
+        if self.kind == "musa":
+            runtime = getattr(torch.version, "musa", "unknown")
+            return f"{name}-musa{runtime}-torch{torch.__version__.split('+')[0]}"
         return f"{name}-sm{self.sm}-cu{cuda}-torch{torch.__version__.split('+')[0]}"
 
     @property
@@ -105,13 +114,15 @@ def query(device: torch.device | str) -> Device:
                 l2_bytes=getattr(p, "L2_cache_size", 4 << 20),
                 memory_bytes=p.total_memory,
             )
-        case "xpu":
-            p = torch.xpu.get_device_properties(device)
+        case "xpu" | "musa":
+            p = device_module(device).get_device_properties(device)
             return Device(
                 name=p.name,
-                kind="xpu",
+                kind=device.type,
                 sm=0,
-                sms=getattr(p, "gpu_subslice_count", 16),
+                sms=getattr(
+                    p, "multi_processor_count", getattr(p, "gpu_subslice_count", 16)
+                ),
                 smem_per_block=getattr(p, "local_mem_size", 65536),
                 smem_per_sm=getattr(p, "local_mem_size", 65536),
                 regs_per_sm=65536,
@@ -124,18 +135,20 @@ def query(device: torch.device | str) -> Device:
 
 def _rate(fn, device: torch.device, reps: int) -> float:
     """Best seconds per call over a few rounds of `reps` calls."""
-    fn()
-    synchronize(device)
-    best = math.inf
-    for _ in range(3):
-        start = torch.Event(device=device, enable_timing=True)
-        end = torch.Event(device=device, enable_timing=True)
-        start.record()
-        for _ in range(reps):
-            fn()
-        end.record()
+    with on_device(with_index(device)):
+        fn()
         synchronize(device)
-        best = min(best, start.elapsed_time(end) / 1e3 / reps)
+        best = math.inf
+        mod = device_module(device)
+        for _ in range(3):
+            start = mod.Event(enable_timing=True)
+            end = mod.Event(enable_timing=True)
+            start.record()
+            for _ in range(reps):
+                fn()
+            end.record()
+            synchronize(device)
+            best = min(best, start.elapsed_time(end) / 1e3 / reps)
     return best
 
 

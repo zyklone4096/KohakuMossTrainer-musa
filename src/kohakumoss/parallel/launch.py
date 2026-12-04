@@ -55,6 +55,10 @@ def default_backend(device_type: str = "cuda") -> str:
         return "nccl"
     if device_type == "xpu" and dist.is_backend_available("xccl"):
         return "xccl"
+    if device_type == "musa":
+        if not dist.is_backend_available("mccl"):
+            raise RuntimeError("MUSA distributed training requires MCCL")
+        return "mccl"
     return "gloo"
 
 
@@ -66,6 +70,9 @@ def _device(device_type: str, index: int) -> torch.device:
         case "xpu":
             torch.xpu.set_device(index)
             return torch.device("xpu", index)
+        case "musa":
+            torch.musa.set_device(index)
+            return torch.device("musa", index)
         case _:
             return torch.device("cpu")
 

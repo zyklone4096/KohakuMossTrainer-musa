@@ -19,8 +19,13 @@ import torch
 from safetensors.torch import load_file
 
 from kohakumoss.training.checkpoint.stream import save_stream
+from kohakumoss_kernels.hardware.current import device_module, with_index
 
-_MULTIARRAY = np._core.multiarray if hasattr(np, "_core") else np.core.multiarray
+_MULTIARRAY = (
+    np._core.multiarray
+    if hasattr(getattr(np, "_core", None), "multiarray")
+    else np.core.multiarray
+)
 NUMPY_RNG_GLOBALS = (
     np.ndarray,
     np.dtype,
@@ -44,13 +49,20 @@ def _cuda_indices(devices) -> list[int]:
 def capture_rng(step_rng: dict, devices=()) -> dict:
     """This process's RNG: global torch / numpy / python, the CUDA state of each of
     `devices` (by index), and the step generators."""
-    return {
+    devices = [with_index(d) for d in devices]
+    state = {
         "torch": torch.get_rng_state(),
         "python": random.getstate(),
         "numpy": np.random.get_state(),
         "cuda": {i: torch.cuda.get_rng_state(i) for i in _cuda_indices(devices)},
         "step": step_rng,
     }
+    for kind in ("xpu", "musa"):
+        mod = device_module(kind)
+        state[kind] = {
+            d.index: mod.get_rng_state(d.index) for d in devices if d.type == kind
+        }
+    return state
 
 
 def restore_rng(state: dict, devices=()) -> dict:
@@ -59,10 +71,10 @@ def restore_rng(state: dict, devices=()) -> dict:
     torch.set_rng_state(state["torch"])
     random.setstate(state["python"])
     np.random.set_state(state["numpy"])
-    saved = state.get("cuda", {})
-    for i in _cuda_indices(devices):
-        if i in saved:
-            torch.cuda.set_rng_state(saved[i], i)
+    for device in map(with_index, devices):
+        saved = state.get(device.type, {})
+        if device.index in saved:
+            device_module(device).set_rng_state(saved[device.index], device.index)
     return state["step"]
 
 

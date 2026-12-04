@@ -16,6 +16,7 @@ from torch import Tensor, nn
 
 from kohakumoss.logging.log import get_logger
 from kohakumoss_common.calls import nothing
+from kohakumoss_common.devices import streamed_type
 from kohakumoss_kernels import registry
 from kohakumoss_kernels.errors import describe
 from kohakumoss_kernels.hardware.current import rng_kept
@@ -49,7 +50,7 @@ class Pack:
 def to_device(t: Tensor, device) -> Tensor:
     """`t` on `device` without a stream sync: through pinned memory onto CUDA."""
     device = torch.device(device)
-    if device.type != "cuda":
+    if not streamed_type(device.type):
         return t.to(device)
     return t.pin_memory().to(device, non_blocking=True)
 

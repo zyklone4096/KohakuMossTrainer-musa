@@ -11,6 +11,8 @@ import sys
 import torch
 from packaging.requirements import Requirement
 
+from kohakumoss_kernels.hardware.runtime import default_type
+
 PACKAGE = "kohakumoss"
 INDEX = "https://download.pytorch.org/whl/{tag}"
 INSTALL = (
@@ -61,11 +63,7 @@ BACKEND_FIXES = (
 
 def accelerator_kind() -> str:
     """The accelerator kind torch can use: "cuda" | "xpu", else "cpu"."""
-    if torch.cuda.is_available():
-        return "cuda"
-    if hasattr(torch, "xpu") and torch.xpu.is_available():
-        return "xpu"
-    return "cpu"
+    return default_type()
 
 
 def index_tag(kind: str) -> str:
@@ -204,8 +202,12 @@ def missing(msvc: dict, probes: dict | None = None) -> list[dict]:
             why = unmet(req)
             if why is not None:
                 fix = (
-                    INSTALL.format(spec=spec, tag=tag)
-                    + f" (from the repo root), {HELPER}"
+                    "run scripts/install/install_musa.sh"
+                    if kind == "musa"
+                    else (
+                        INSTALL.format(spec=spec, tag=tag)
+                        + f" (from the repo root), {HELPER}"
+                    )
                 )
                 rows.append({"what": why, "fix": fix})
     probes = probes or {}

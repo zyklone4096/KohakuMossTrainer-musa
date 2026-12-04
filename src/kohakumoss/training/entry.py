@@ -199,6 +199,9 @@ def _device(k: dict, rank: int) -> torch.device:
             return torch.device("cuda", index)
         case "xpu":
             return torch.device("xpu", index)
+        case "musa":
+            torch.musa.set_device(index)
+            return torch.device("musa", index)
         case _:
             return torch.device("cpu")
 

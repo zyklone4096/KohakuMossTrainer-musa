@@ -9,6 +9,7 @@ import torch
 from kohakumoss_common.devices import streamed_type
 from kohakumoss_kernels.hardware.current import with_index as with_index
 from kohakumoss_kernels.hardware.memory import mem_info
+from kohakumoss_kernels.hardware.runtime import default_type as default_type
 
 EXPANDABLE = "expandable_segments:True"
 ROUNDED = "roundup_power2_divisions:4"
@@ -31,15 +32,6 @@ class DoneEvent:
 DONE = DoneEvent()
 
 
-def default_type() -> str:
-    """The accelerator a run uses: cuda, else xpu, else cpu."""
-    if torch.cuda.is_available():
-        return "cuda"
-    if hasattr(torch, "xpu") and torch.xpu.is_available():
-        return "xpu"
-    return "cpu"
-
-
 def streamed(device: torch.device | str) -> bool:
     """The device has side streams, events and pinned host memory."""
     return streamed_type(torch.device(device).type)
@@ -58,8 +50,9 @@ def release_cache(device: torch.device | str) -> None:
 
 def release_host_cache() -> None:
     """Return the caching host allocator's free pinned blocks to the system."""
-    if torch.accelerator.is_available():
-        torch.accelerator.empty_host_cache()
+    empty = getattr(torch.accelerator, "empty_host_cache", None)
+    if empty is not None and torch.accelerator.is_available():
+        empty()
 
 
 def configure_allocator(device: torch.device | str) -> str:

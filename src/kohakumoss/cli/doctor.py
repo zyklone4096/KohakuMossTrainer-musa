@@ -21,14 +21,17 @@ from kohakumoss.cli.missing import missing
 from kohakumoss.logging.log import render
 from kohakumoss.memory.profiles import ORDER
 from kohakumoss.memory.profiles import resolve as resolve_profile
+from kohakumoss_common.devices import STREAMED
 from kohakumoss_common.units import gib
 from kohakumoss_kernels import available, registry, status
 from kohakumoss_kernels import ops as kernel_ops
 from kohakumoss_kernels.hardware.arch import arch_of
+from kohakumoss_kernels.hardware.current import device_module
 from kohakumoss_kernels.hardware.toolchain import compilers, msvc_compilers, vswhere
 
 PACKAGES = (
     "torch",
+    "torch_musa",
     "triton",
     "triton-windows",
     "tilelang",
@@ -55,7 +58,7 @@ def versions() -> dict[str, str | None]:
 
 def devices() -> list[dict]:
     out = []
-    if torch.cuda.is_available():
+    if torch.cuda is not getattr(torch, "musa", None) and torch.cuda.is_available():
         for i in range(torch.cuda.device_count()):
             props = torch.cuda.get_device_properties(i)
             arch = arch_of(f"cuda:{i}")
@@ -81,12 +84,32 @@ def devices() -> list[dict]:
                     "memory_gib": round(gib(props.total_memory), 2),
                 }
             )
+    if hasattr(torch, "musa") and torch.musa.is_available():
+        for i in range(torch.musa.device_count()):
+            props = torch.musa.get_device_properties(i)
+            arch = arch_of(f"musa:{i}")
+            out.append(
+                {
+                    "index": i,
+                    "name": props.name,
+                    "arch": arch.name,
+                    "memory_gib": round(gib(props.total_memory), 2),
+                    "bf16": arch.has_bf16,
+                    "fp8": arch.has_fp8,
+                }
+            )
     return out
 
 
 def device_kinds() -> list[str]:
     """One device per accelerator kind present, then cpu (the kernel matrix rows)."""
-    kinds = [k for k in ("cuda", "xpu") if getattr(torch, k).is_available()]
+    kinds = [
+        k
+        for k in STREAMED
+        if device_module(k) is not None
+        and device_module(k).is_available()
+        and not (k == "cuda" and torch.cuda is getattr(torch, "musa", None))
+    ]
     return [f"{k}:0" for k in kinds] + ["cpu"]
 
 

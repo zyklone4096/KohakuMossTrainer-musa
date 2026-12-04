@@ -49,5 +49,11 @@ def arch_of(device: torch.device | str) -> Arch:
             return _cuda_arch(major, minor)
         case "xpu":
             return XPU
+        case "musa":
+            if not hasattr(torch, "musa") or not torch.musa.is_available():
+                raise RuntimeError("MUSA requires a working torch_musa installation")
+            with torch.musa.device(device):
+                bf16 = torch.musa.is_bf16_supported()
+            return Arch("musa", 0, "musa", bf16, False, True)
         case _:
             return CPU

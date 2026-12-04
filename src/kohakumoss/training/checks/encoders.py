@@ -37,8 +37,8 @@ def text_problems(k: dict, arch=arch_of) -> list[str]:
     except ValueError as err:
         return [f"TEXT_ENCODE: {err}"]
     target = None
-    if not device.startswith("cpu") and default_type() == "cuda":
-        target = device or "cuda:0"
+    if not device.startswith("cpu") and default_type() != "cpu":
+        target = device or f"{default_type()}:0"
     problems = text_plan_problems(plan, target, arch=arch)
     problems += stored_text_problems(k, plan)
     return [f"TEXT_ENCODE / TEXT_DEVICE: {m}" for m in problems]

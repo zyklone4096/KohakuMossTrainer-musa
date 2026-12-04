@@ -94,6 +94,8 @@ def merged(layers: list[Path], names: tuple[str, ...] = MERGED) -> dict:
 def train_layers(root: Path, c: TrainChoice) -> list[Path]:
     """The train base, then the algo, data, vram, precision and (several GPUs) parallel
     layers, in that order."""
+    if c.device == "musa" and c.gpus != 1:
+        raise SystemExit("MUSA currently supports one training device")
     full = c.algo == presets.FULL
     picks = [
         ("algo", c.algo),
@@ -183,6 +185,22 @@ def train_starter(root: Path, c: TrainChoice) -> Starter:
     if c.gpus > 1:
         own["DEVICES"] = tuple(range(c.gpus))
     own.update(merged(layers, MERGED))
+    if c.device == "musa":
+        own.update(
+            COMPILE="off",
+            TUNE="off",
+            PARALLEL="none",
+            DEVICES=[0],
+            MEMORY_OVERRIDES={
+                **own.get("MEMORY_OVERRIDES", {}),
+                "stream": "off",
+                "base_precision": "compute",
+            },
+            TEXT_ENCODE={"memory": "auto", "ahead": 1},
+            VAE_ENCODE={"memory": "auto", "compile": "off", "ahead": 1},
+        )
+        if c.algo != presets.FULL:
+            own["MEMORY_PROFILE"] = "balanced"
     title = (
         f"{c.name}: {c.algo} on {size(c.vram)} GiB {c.precision}, {c.source} data. "
         f"Drives {TRAIN}."

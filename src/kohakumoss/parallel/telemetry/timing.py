@@ -4,6 +4,8 @@ host sync, read back once (`read`) at the metric cadence. See docs/guides/multi-
 
 import torch
 
+from kohakumoss_kernels.hardware.current import device_module, is_accel
+
 
 class EventClock:
     """Named device intervals of the step between `begin()` and `end()` (CUDA)."""
@@ -19,7 +21,7 @@ class EventClock:
     def _event(self) -> int:
         i = self.used
         if i == len(self.pool):
-            self.pool.append(torch.cuda.Event(enable_timing=True))
+            self.pool.append(device_module(self.device).Event(enable_timing=True))
         self.pool[i].record()
         self.used = i + 1
         return i
@@ -79,4 +81,4 @@ class NoClock:
 def build_clock(device: torch.device | str):
     """EventClock on a CUDA device, else NoClock."""
     device = torch.device(device)
-    return EventClock(device) if device.type == "cuda" else NoClock()
+    return EventClock(device) if is_accel(device) else NoClock()

@@ -1,7 +1,7 @@
 """Device-type facts every package shares (no torch import): the accelerator types with
 side streams, events and pinned host memory."""
 
-STREAMED = ("cuda", "xpu")
+STREAMED = ("cuda", "xpu", "musa")
 
 
 def streamed_type(device_type: str) -> bool:

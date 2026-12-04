@@ -145,6 +145,9 @@ The walk-through is [docs/guides/first-lora.md](docs/guides/first-lora.md); samp
 
 ## Supported GPUs
 
+An initial Linux MTT S4000 port uses vendor torch_musa and eager BF16/FP16 kernels.
+Setup, the single-card LoRA recipe and current limits: [MUSA guide](docs/guides/musa.md).
+
 By compute capability; the kernel column is the arch's first backend
 (`kohakumoss_kernels.registry.DEFAULT_PRIORITY`), followed by the others in order.
 

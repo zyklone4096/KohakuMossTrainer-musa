@@ -2,15 +2,15 @@
 
 from dataclasses import dataclass
 
-import torch
-
 from kohakumoss_common.units import gib
 from kohakumoss_kernels.hardware.arch import arch_of
+from kohakumoss_kernels.hardware.current import device_module
+from kohakumoss_kernels.hardware.runtime import default_type
 
 
 @dataclass(frozen=True)
 class Accelerator:
-    kind: str  # "cuda" | "xpu" | "cpu"
+    kind: str  # "cuda" | "xpu" | "musa" | "cpu"
     vram_gib: float  # device 0, exact (presets.holds applies the tolerance)
     bf16: bool
     count: int
@@ -18,15 +18,14 @@ class Accelerator:
 
 def detect() -> Accelerator:
     """Device 0 of the first accelerator kind present, else the CPU."""
-    if torch.cuda.is_available():
-        props = torch.cuda.get_device_properties(0)
-        bf16 = arch_of("cuda:0").has_bf16
+    kind = default_type()
+    if kind != "cpu":
+        mod = device_module(kind)
+        props = mod.get_device_properties(0)
         return Accelerator(
-            "cuda", gib(props.total_memory), bf16, torch.cuda.device_count()
-        )
-    if hasattr(torch, "xpu") and torch.xpu.is_available():
-        props = torch.xpu.get_device_properties(0)
-        return Accelerator(
-            "xpu", gib(props.total_memory), True, torch.xpu.device_count()
+            kind,
+            gib(props.total_memory),
+            arch_of(f"{kind}:0").has_bf16,
+            mod.device_count(),
         )
     return Accelerator("cpu", 0.0, False, 0)

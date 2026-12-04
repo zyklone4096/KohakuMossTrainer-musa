@@ -1,5 +1,7 @@
 # Guides
 
+- [MUSA on MTT S4000](musa.md): vendor environment, single-card LoRA and current limits.
+
 In the order a first run follows them:
 
 | page | content |

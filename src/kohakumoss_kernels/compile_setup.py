@@ -29,6 +29,6 @@ def apply() -> str:
     if QUIESCE_ENV not in os.environ:
         os.environ[QUIESCE_ENV] = "0"
         loaded = sys.modules.get(INDUCTOR_CONFIG)
-        if loaded is not None:
+        if loaded is not None and POOL_KEY in loaded._config:
             loaded._config[POOL_KEY].env_value_force = False
     return pool_setting()

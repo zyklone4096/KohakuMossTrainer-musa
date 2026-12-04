@@ -49,6 +49,7 @@ from kohakumoss_data.images.kc import READ_DEADLINE
 from kohakumoss_data.images.kc import TIMEOUT as READ_TIMEOUT
 from kohakumoss_kernels import ops as kernel_ops
 from kohakumoss_kernels.hardware.arch import arch_of
+from kohakumoss_kernels.hardware.current import device_module
 from kohakumoss_kernels.tuning.tuner import MODES as TUNE_MODES
 
 __all__ = [
@@ -98,7 +99,7 @@ CHOICES = {
     "ADAPTER_MODE": ("bypass", "merge"),
     "WD_RULES": ("moss", "none", "all"),
     "MEMORY_PROFILE": (*PROFILES, "auto"),
-    "DIST_BACKEND": ("auto", "nccl", "gloo"),
+    "DIST_BACKEND": ("auto", "nccl", "gloo", "xccl", "mccl"),
     "TUNE": TUNE_MODES,
     "COMPILE": ("off", "block", "model"),
     "DRIVER": ("native", "lightning"),
@@ -169,6 +170,8 @@ def _choices(k: dict) -> list[str]:
 
 def _cuda_devices(k: dict) -> list[int]:
     """Entries of DEVICES that exist as CUDA devices on this host."""
+    if default_device_type() == "musa":
+        return []
     count = torch.cuda.device_count() if torch.cuda.is_available() else 0
     return [i for i in k["DEVICES"] if isinstance(i, int) and 0 <= i < count]
 
@@ -178,6 +181,14 @@ def resolve_precision(k: dict) -> str:
     else "fp16"; "bf16" off CUDA."""
     if k["PRECISION"] != "auto":
         return k["PRECISION"]
+    if default_device_type() == "musa":
+        mod = device_module("musa")
+        indices = [
+            i
+            for i in k["DEVICES"]
+            if isinstance(i, int) and 0 <= i < mod.device_count()
+        ]
+        return "bf16" if all(arch_of(f"musa:{i}").has_bf16 for i in indices) else "fp16"
     if default_device_type() == "cuda":
         bf16 = all(arch_of(f"cuda:{i}").has_bf16 for i in _cuda_devices(k))
         return "bf16" if bf16 else "fp16"
@@ -194,6 +205,16 @@ def _device_problems(k: dict) -> list[str]:
     if k.get("PRECISION") != "bf16":
         return []
     out = []
+    if default_device_type() == "musa":
+        for index in k["DEVICES"]:
+            if (
+                isinstance(index, int)
+                and 0 <= index < torch.musa.device_count()
+                and not arch_of(f"musa:{index}").has_bf16
+            ):
+                out.append(
+                    f"PRECISION='bf16' on musa:{index} is unsupported: use PRECISION='fp16'"
+                )
     for index in _cuda_devices(k):
         arch = arch_of(f"cuda:{index}")
         if not arch.has_bf16:
@@ -207,6 +228,12 @@ def _device_problems(k: dict) -> list[str]:
 def _value_problems(k: dict) -> list[str]:
     """Names, registries and plain value ranges."""
     p = []
+    if default_device_type() == "musa" and k["COMPILE"] != "off":
+        p.append("MUSA currently requires COMPILE='off'")
+    if default_device_type() == "musa" and k["PARALLEL"] != "none":
+        p.append(
+            "MUSA currently supports PARALLEL='none'; multi-device engines are unverified"
+        )
     if k["VARIANT"] not in PRESETS:
         p.append(f"VARIANT={k['VARIANT']!r} not in {sorted(PRESETS)}")
     if not k["WEIGHTS"]:

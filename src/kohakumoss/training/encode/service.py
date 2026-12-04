@@ -167,7 +167,7 @@ def serve(spec: dict, requests, results) -> None:
         configure_allocator(device)
         compile_setup.apply()
         set_tune_mode(spec["knobs"].get("TUNE") or "table")
-        torch.cuda.set_device(device)
+        torch.get_device_module(device).set_device(device)
         te, vae = _build(spec)
         results.put((READY, _ready(te, spec)))
         log.info(f"encoder process on {hl(spec['device'])} ready")

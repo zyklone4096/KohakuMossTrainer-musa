@@ -11,8 +11,8 @@ requires-python = ">=3.10"
 license = { text = "KohakuMoss License 1.0 (Apache-2.0 with a naming requirement)" }
 authors = [{ name = "Kohaku-Blueleaf" }]
 dependencies = [
-    # the one torch pin: the install helpers and docs repeat it (tests/rules/test_torch_pin.py)
-    "torch>=2.13,<2.15",
+    # base torch range; accelerator extras carry their native torch pins
+    "torch>=2.11,<2.15",
     "numpy",
     "packaging",
     "pillow>=9.4",
@@ -49,8 +49,9 @@ wandb = ["wandb"]
 dev = ["pytest", "ruff", "black", "lpips", "kohakumoss[bench]"]
 bench = ["matplotlib", "pandas"]
 # default sets per accelerator (docs/guides/install.md)
-cuda = ["kohakumoss[kernels-cuda,quant]"]
-xpu = ["kohakumoss[kernels-xpu,quant]"]
+cuda = ["torch>=2.13,<2.15", "kohakumoss[kernels-cuda,quant]"]
+xpu = ["torch>=2.13,<2.15", "kohakumoss[kernels-xpu,quant]"]
+musa = []
 
 [project.scripts]
 kohakumoss-doctor = "kohakumoss.cli.doctor:main"
@@ -100,7 +101,8 @@ markers = [
     "sm89: needs sm89",
     "sm120: needs sm120",
     "xpu: needs an Intel XPU",
-    "gpu: needs a CUDA GPU or an Intel XPU",
+    "gpu: needs a CUDA, Intel XPU or MUSA GPU",
+    "musa: needs a Moore Threads MUSA GPU",
     "windows: Windows-specific",
     "multi_gpu: needs two or more GPUs",
     "real_weights: needs KOHAKUMOSS_WEIGHTS",

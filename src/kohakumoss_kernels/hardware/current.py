@@ -11,17 +11,18 @@ import torch
 from kohakumoss_common.devices import STREAMED
 
 ACCEL = STREAMED
-_MODULES = {kind: getattr(torch, kind) for kind in ACCEL}
+_MODULES = {kind: getattr(torch, kind) for kind in ACCEL if hasattr(torch, kind)}
 
 
 def is_accel(device: torch.device | str) -> bool:
-    """Whether `device` is a CUDA or XPU device."""
+    """Whether `device` is a registered accelerator device."""
     return torch.device(device).type in _MODULES
 
 
 def device_module(device: torch.device | str):
-    """torch.cuda / torch.xpu for an accelerator `device`, None for the host."""
-    return _MODULES.get(torch.device(device).type)
+    """The registered torch module of `device`, None for the host."""
+    kind = device.split(":", 1)[0] if isinstance(device, str) else device.type
+    return _MODULES.get(kind)
 
 
 def with_index(device: torch.device | str) -> torch.device:
