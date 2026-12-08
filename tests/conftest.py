@@ -106,7 +106,7 @@ def pytest_runtest_makereport(item, call):
 
 
 def _cuda_arch():
-    if not torch.cuda.is_available():
+    if torch.cuda is getattr(torch, "musa", None) or not torch.cuda.is_available():
         return None
     return arch_of("cuda")
 
@@ -114,13 +114,16 @@ def _cuda_arch():
 def pytest_collection_modifyitems(config, items):
     arch = _cuda_arch()
     has_xpu = hasattr(torch, "xpu") and torch.xpu.is_available()
+    has_musa = hasattr(torch, "musa") and torch.musa.is_available()
     n_gpu = torch.cuda.device_count() if torch.cuda.is_available() else 0
     for item in items:
         marks = {m.name for m in item.iter_markers()}
         if "cuda" in marks and arch is None:
             item.add_marker(pytest.mark.skip(reason="no CUDA GPU"))
-        if "gpu" in marks and arch is None and not has_xpu:
-            item.add_marker(pytest.mark.skip(reason="no CUDA or XPU device"))
+        if "gpu" in marks and arch is None and not has_xpu and not has_musa:
+            item.add_marker(pytest.mark.skip(reason="no CUDA, XPU or MUSA device"))
+        if "musa" in marks and not has_musa:
+            item.add_marker(pytest.mark.skip(reason="no MUSA GPU"))
         for name, sm in SM_MARKERS.items():
             if name in marks and (arch is None or arch.sm != sm):
                 item.add_marker(pytest.mark.skip(reason=f"needs {name}"))
@@ -185,6 +188,8 @@ def device():
     """`KOHAKUMOSS_TEST_DEVICE` (e.g. xpu:1) when set, else CUDA, XPU, CPU."""
     if os.environ.get("KOHAKUMOSS_TEST_DEVICE"):
         return torch.device(os.environ["KOHAKUMOSS_TEST_DEVICE"])
+    if hasattr(torch, "musa") and torch.musa.is_available():
+        return torch.device("musa")
     if torch.cuda.is_available():
         return torch.device("cuda")
     if hasattr(torch, "xpu") and torch.xpu.is_available():

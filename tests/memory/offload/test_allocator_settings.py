@@ -3,6 +3,7 @@ where the CUDA allocator has no expandable segments (Windows), and an allocator 
 in the environment wins over both (model-free: the setter is recorded, not applied)."""
 
 import pytest
+import torch
 
 from kohakumoss.offload import accel
 from tests._util.negative import must_fail
@@ -39,6 +40,8 @@ def _defaults_off_linux(device) -> str:
 
 
 def test_allocator_settings_per_platform(monkeypatch):
+    if torch.device("cuda").type != "cuda":
+        pytest.skip("the vendor image aliases cuda devices to MUSA")
     check_settings(monkeypatch, accel.configure_allocator)
     must_fail(
         lambda: check_settings(monkeypatch, _defaults_off_linux),

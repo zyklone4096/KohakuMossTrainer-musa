@@ -166,6 +166,11 @@ class RankReport:
         self.mark = dict.fromkeys(COUNTS, 0)
         self.t0 = time.perf_counter()
 
+    def resume_at(self, state) -> None:
+        """Measure work performed after restore, excluding earlier checkpoint totals."""
+        self.mark = {key: getattr(state, key) for key in COUNTS}
+        self.t0 = time.perf_counter()
+
     def on_step_end(self, state, out) -> None:
         now = time.perf_counter()
         dt = max(now - self.t0, 1e-9)

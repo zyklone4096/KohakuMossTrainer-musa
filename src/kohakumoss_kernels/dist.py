@@ -3,7 +3,7 @@ of two or more ranks runs, and the device type each backend's collectives use.""
 
 import torch.distributed as dist
 
-COLLECTIVE_DEVICE = {"nccl": "cuda", "xccl": "xpu"}
+COLLECTIVE_DEVICE = {"nccl": "cuda", "xccl": "xpu", "mccl": "musa"}
 
 
 def initialized() -> bool:

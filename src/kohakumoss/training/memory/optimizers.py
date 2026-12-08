@@ -228,7 +228,11 @@ def build_memory_optim(
     if plan.grad_offload:
         grads = attach_grad_offload(engines, device_params, plan.pinned)
         extra = _offload_parts(
-            grads, w.host_adamw, w.fused, engines.host_params(), by_id
+            grads,
+            w.name in HOST_BUFFER_OPTIMIZERS,
+            w.fused,
+            engines.host_params(),
+            by_id,
         )
     if w.name in HOST_BUFFER_OPTIMIZERS:
         hyper = {**hyper, "pinned": plan.pinned}
@@ -312,7 +316,7 @@ def _wire_kept(
     """Gradients kept until the step: the host optimiser reads offloaded sums, DDP sums
     streamed blocks and offloaded gradients, host-stepped blocks start each
     micro-batch."""
-    if w.host_adamw and grads is not None:
+    if w.name in HOST_BUFFER_OPTIMIZERS and grads is not None:
         device_optimizer(bundle).use_host_grads(grads)
     final = None
     if w.ddp is not None:

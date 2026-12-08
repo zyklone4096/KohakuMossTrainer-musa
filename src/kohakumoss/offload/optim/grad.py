@@ -98,11 +98,16 @@ class GradOffload:
                 offload = partial(
                     GradOffload._offload_device, lane=lane, stream=stream, key=id(p)
                 )
-                ring = self.rings.get(p.device)
-                if ring is None:
-                    ring = _Ring(p.device, largest[p.device])
-                    self.rings[p.device] = ring
-                finish = partial(GradOffload._finish_device, lane=lane, ring=ring)
+                if p.device.type == "musa" and not pinned:
+                    # Pageable MUSA H2D can block the host while a reused staging
+                    # slot waits on another stream. Merge on the current stream.
+                    finish = partial(GradOffload._finish, lane=lane)
+                else:
+                    ring = self.rings.get(p.device)
+                    if ring is None:
+                        ring = _Ring(p.device, largest[p.device])
+                        self.rings[p.device] = ring
+                    finish = partial(GradOffload._finish_device, lane=lane, ring=ring)
             else:
                 offload = partial(GradOffload._offload_host, lane=lane)
                 finish = partial(GradOffload._finish, lane=lane)
@@ -123,6 +128,7 @@ class GradOffload:
     def start(self, last: bool, final: Callable | None = None) -> None:
         """Offload this micro-batch's grads, or (last with `final`) finish them in place."""
         self.final = final
+        self._finished = set()
         self._mode = "finish" if last and final is not None else "offload"
 
     def _hook(self, bodies: dict, p: Tensor) -> None:
@@ -149,10 +155,12 @@ class GradOffload:
     def _finish(self, lane: _Lane, p: Tensor) -> None:
         if lane.filled:
             self.acc.wait(id(p))
-            p.grad.add_(lane.host.to(p.device, non_blocking=True))
+            asynchronous = p.device.type != "musa" or self.acc.pinned
+            p.grad.add_(lane.host.to(p.device, non_blocking=asynchronous))
             self.stats["bytes_h2d"] += lane.host.numel() * 4
             lane.consumed = _event_after(p.device)
             lane.filled = False
+        self._finished.add(id(p))
         self.final(p)
         p.grad = None
 
@@ -176,6 +184,7 @@ class GradOffload:
             lane.consumed = ev
             lane.filled = False
             self.stats["bytes_h2d"] += lane.host.numel() * 4
+        self._finished.add(id(p))
         with dm.stream(ring.opt):
             self.final(p)
         g.record_stream(ring.opt)
@@ -189,7 +198,7 @@ class GradOffload:
         if self._mode != "finish":
             return
         for p in self.params:
-            if self.lanes[id(p)].filled:
+            if self.lanes[id(p)].filled and id(p) not in self._finished:
                 p.grad = torch.zeros_like(p)
                 self.finishes[id(p)](self, p=p)
 

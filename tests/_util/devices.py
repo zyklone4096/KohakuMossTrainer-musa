@@ -6,4 +6,5 @@ DEVICES = [
     "cpu",
     pytest.param("cuda", marks=pytest.mark.cuda),
     pytest.param("xpu", marks=pytest.mark.xpu),
+    pytest.param("musa", marks=pytest.mark.musa),
 ]

@@ -24,7 +24,12 @@ REPEATS = (
 def pinned(root: Path) -> str:
     """The torch requirement of pyproject.toml's dependencies."""
     text = (root / "pyproject.toml").read_text(encoding="utf-8")
-    deps = text.split("dependencies = [", 1)[1].split("]", 1)[0]
+    accelerator = re.search(r"(?m)^cuda = \[([^\]]+)\]", text)
+    deps = (
+        accelerator.group(1)
+        if accelerator
+        else text.split("dependencies = [", 1)[1].split("]", 1)[0]
+    )
     found = re.search(r'"(torch[<>=!~][^"]*)"', deps)
     assert found is not None, "pyproject.toml pins no torch"
     return found.group(1)

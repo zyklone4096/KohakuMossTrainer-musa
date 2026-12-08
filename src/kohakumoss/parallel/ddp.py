@@ -559,16 +559,17 @@ def _nbytes(t: Tensor) -> int:
 def broadcast_params(
     params, src: int = 0, group=None, device=None, chunk_bytes: int = 256 * MIB
 ) -> None:
-    """Make every rank start from rank `src`'s values (adapter init): one broadcast
-    per (device, dtype) group of flattened tensors. Host tensors (streamed masters) go
-    through accelerator `device`, when given, in runs of at most `chunk_bytes`."""
+    """Make every rank start from rank `src`'s values. MUSA and staged host tensors
+    use bounded groups to avoid a whole-model temporary and oversized MCCL messages;
+    a single parameter larger than `chunk_bytes` is sent on its own."""
     groups: dict[tuple, list[Tensor]] = {}
     for p in params:
         groups.setdefault((p.device, p.dtype), []).append(p.data)
     for (where, _), tensors in groups.items():
         stage = device if device is not None and where.type == "cpu" else None
         stage = stage if stage is not None and streamed(stage) else None
-        for part in _chunks(tensors, chunk_bytes if stage is not None else None):
+        bounded = stage is not None or where.type == "musa"
+        for part in _chunks(tensors, chunk_bytes if bounded else None):
             flat = _flatten_dense_tensors(part)
             sent = flat if stage is None else flat.to(stage)
             dist.broadcast(sent, src=src, group=group)

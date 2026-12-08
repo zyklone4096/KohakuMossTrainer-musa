@@ -19,11 +19,37 @@ def state_ring_bytes(largest: int) -> int:
 
 
 def fused_adamw(master, grad, m, v, step, group, found_inf=None) -> None:
-    """One AdamW update (`torch._fused_adamw_`) of fp32 tensors; bumps `step`. A
+    """One native fused AdamW update of fp32 tensors; bumps `step`. A
     nonzero `found_inf` (0-d fp32 tensor) leaves every tensor unchanged. Groups with
     `decay_to_one` decay the master towards 1 by `lr * decay_to_one_coef`."""
-    step += 1
     b1, b2 = group["betas"]
+    if master.device.type == "musa":
+        # The vendor operator owns its CPU step counter, including found_inf rollback.
+        # Importing optim registers musa::_fused_adamw_; aten's fused op is unsupported.
+        import torch_musa.optim  # noqa: F401
+
+        torch.ops.musa._fused_adamw_(
+            [master],
+            [grad],
+            [m],
+            [v],
+            [],
+            [step],
+            lr=group["lr"],
+            beta1=b1,
+            beta2=b2,
+            weight_decay=group["weight_decay"],
+            eps=group["eps"],
+            amsgrad=False,
+            maximize=False,
+            found_inf=found_inf,
+        )
+        if group.get("decay_to_one"):
+            k = group["lr"] * group["decay_to_one_coef"]
+            keep = 1.0 if found_inf is None else 1.0 - found_inf
+            master.sub_((master - 1.0) * (k * keep))
+        return
+    step += 1
     torch._fused_adamw_(
         [master],
         [grad],
@@ -99,7 +125,11 @@ class MasterAdamW(_GroupsMixin):
                 master,
                 torch.zeros_like(master),
                 torch.zeros_like(master),
-                torch.zeros((), dtype=torch.float32, device=p.device),
+                torch.zeros(
+                    (),
+                    dtype=torch.float32,
+                    device="cpu" if p.device.type == "musa" else p.device,
+                ),
             )
 
     @torch.no_grad()
@@ -149,7 +179,9 @@ class HostStateAdamW(_GroupsMixin):
         self.streamed = side
         self.dm = module(self.device)
         pin = pinned and side
-        step_device = self.device if side else torch.device("cpu")
+        step_device = (
+            self.device if side and self.device.type != "musa" else torch.device("cpu")
+        )
         self.steps = {
             id(p): torch.zeros((), dtype=torch.float32, device=step_device)
             for p in self.params
@@ -167,6 +199,7 @@ class HostStateAdamW(_GroupsMixin):
         ]
         self.next_slot = 0
         self.loaded: dict[int, int] = {}
+        self.grad_offload = None
         order = list(reversed(self.params))
         self.after = {id(a): b for a, b in zip(order, order[1:])}
         self.last: Tensor | None = None
@@ -191,7 +224,7 @@ class HostStateAdamW(_GroupsMixin):
 
     def _update_host(self, p: Tensor, ahead: Tensor | None, found_inf) -> None:
         master, m, v = self.host[id(p)]
-        grad = p.grad.float().reshape(master.shape).to(master.device)
+        grad = self._gradient(p).float().reshape(master.shape).to(master.device)
         found = None if found_inf is None else found_inf.to(master.device)
         step = self.steps[id(p)]
         fused_adamw(master, grad, m, v, step, self.group_of[id(p)], found)
@@ -228,21 +261,29 @@ class HostStateAdamW(_GroupsMixin):
             slot = self._load(p)
             self.loaded.pop(id(p))
         bufs = self._bufs(slot, p)
-        g = p.grad
+        g = self._gradient(p)
         g32 = self.slots[slot][3, : p.numel()].view(p.shape)
-        found = self.no_inf if found_inf is None else found_inf
+        found = (
+            found_inf
+            if self.device.type == "musa"
+            else self.no_inf if found_inf is None else found_inf
+        )
         self.opt.wait_stream(self.dm.current_stream(self.device))
         self.opt.wait_event(self.ready[slot])
         with self.dm.stream(self.opt):
             step = self.steps[id(p)]
-            g32.copy_(g)
+            g32.copy_(g, non_blocking=g.device.type == "cpu")
             fused_adamw(
                 bufs[0], g32, bufs[1], bufs[2], step, self.group_of[id(p)], found
             )
             p.copy_(bufs[0])
         # mark the caller's tensors as used on the side stream
-        g.record_stream(self.opt)
-        found.record_stream(self.opt)
+        if g.device.type == "cpu":
+            self.stats["bytes_h2d"] += g.nbytes
+        else:
+            g.record_stream(self.opt)
+        if found is not None:
+            found.record_stream(self.opt)
         self.d2h.wait_stream(self.opt)
         with self.dm.stream(self.d2h):
             for dst, src in zip(self.host[id(p)], bufs):
@@ -269,10 +310,25 @@ class HostStateAdamW(_GroupsMixin):
 
     @torch.no_grad()
     def step(self) -> None:
-        live = [p for p in self.params if p.grad is not None]
+        live = [p for p in self.params if self._gradient(p) is not None]
         for p, ahead in zip(live, live[1:] + [None]):
             self._update(self, p, ahead, None)
         self.finish()
+
+    def use_host_grads(self, offload) -> None:
+        """Read clipped fp32 host sums directly into the optimizer ring.
+
+        This keeps full-model gradients on the host through norm/clip and avoids
+        restoring every gradient to the accelerator before the update. The caller
+        drains reductions first and keeps sums intact until finish() completes.
+        """
+        self.grad_offload = offload
+
+    def _gradient(self, p: Tensor) -> Tensor | None:
+        offload = self.grad_offload
+        if offload is None or id(p) not in offload.lanes:
+            return p.grad
+        return offload.host[p] if offload.lanes[id(p)].filled else None
 
     def synchronize(self) -> None:
         """Wait until every state write-back has landed on the host."""

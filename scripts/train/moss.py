@@ -141,6 +141,7 @@ BETAS = (0.9, 0.95)
 EPS = 1e-8
 WEIGHT_DECAY = 0.01
 WD_RULES = "moss"  # "moss" (wd on 2-D weights only, decay-to-one on last q/k norm) | "none" | "all"
+DECAY_TO_ONE = True  # full FT: pull last q/k norm weights towards one
 WD_TARGET = "zero"  # decay to "zero" | "start" (the run's start weights; full FT)
 OUTLIER_DECAY = (
     {}

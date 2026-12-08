@@ -231,7 +231,12 @@ def build_trainable(k: dict, backbone, prec: PrecisionConfig, device):
     from SEED (independent of every draw before it)."""
     if is_full(k):
         frozen = () if k["TRAIN_TEXT_REFINER"] else (r"^text_embedder\.",)
-        return FullTrainable(backbone, frozen, last_block_qk_norm(backbone.cfg.depth))
+        decay = (
+            last_block_qk_norm(backbone.cfg.depth)
+            if k.get("DECAY_TO_ONE", True)
+            else None
+        )
+        return FullTrainable(backbone, frozen, decay)
     backbone.requires_grad_(False)
     with seeded_rng(k["SEED"], device):
         return apply_adapters(
@@ -275,7 +280,17 @@ def build_model(
     if auto_rows:
         engines.reports["auto"] = auto_rows
     trainable = build_trainable(k, backbone, prec, device)
-    apply_param_dtypes(backbone, prec, _ids(trainable), k["OPTIMIZER"] == "adamw16")
+    # HostStateAdamW keeps authoritative fp32 masters separately. On the validated
+    # MUSA full route only compute copies belong on the device; promoting them to
+    # fp32 also leaves a full-model autocast copy resident during backward.
+    host_master = (
+        device.type == "musa"
+        and full
+        and k["OPTIMIZER"] == "adamw"
+        and plan.optim_state == "stream"
+    )
+    storage = replace(prec, master=prec.compute) if host_master else prec
+    apply_param_dtypes(backbone, storage, _ids(trainable), k["OPTIMIZER"] == "adamw16")
     engines.exclude_params(trainable.trainable_params())
     backbone.bind_ops(OpSet.resolve(device, prec.compute, k["KERNELS"]))
     reserve = step_reserve(k, plan)

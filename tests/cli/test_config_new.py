@@ -198,6 +198,29 @@ def test_written_equals_composed(tmp_path):
     )
 
 
+def test_musa_starter_uses_native_eager_settings(tmp_path):
+    c = starter.TrainChoice(
+        weights=str(tmp_path / "w"),
+        data=str(tmp_path / "d"),
+        device="musa",
+        vram=48,
+        prompts=("a cat",),
+    )
+    st = starter.train_starter(ROOT, c)
+    k = compose(ROOT, TRAIN, st.layers, st.own)
+    assert k["COMPILE"] == k["TUNE"] == "off"
+    assert k["PARALLEL"] == "none" and k["DEVICES"] == [0]
+    assert k["MEMORY_PROFILE"] == "balanced"
+    assert k["MEMORY_OVERRIDES"]["base_precision"] == "compute"
+    assert k["MEMORY_OVERRIDES"]["stream"] == "off"
+    data = starter.data_starter(c, tmp_path / "train.py").own
+    assert data["TEXT_ENCODER_KWARGS"]["device"] == "musa"
+    assert data["IMAGE_ENCODER_KWARGS"]["device"] == "musa"
+    c.gpus = 2
+    with pytest.raises(SystemExit, match="one training device"):
+        starter.train_starter(ROOT, c)
+
+
 def _assert_equal(a, b):
     assert a == b
 

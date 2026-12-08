@@ -17,10 +17,12 @@ from torch import Tensor
 
 from kohakumoss.encoders.text.encoder import QwenTextEncoder
 from kohakumoss.encoders.vae import FluxVae
+from kohakumoss.offload.accel import default_type
 from kohakumoss.offload.encoders.vae import place_vae
 from kohakumoss.training.entry import run
 from kohakumoss.types.seqinfo import build_seqinfo
 from kohakumoss_kernels.hardware.arch import arch_of
+from kohakumoss_kernels.hardware.current import device_module
 from tests._util.dataset import IMAGE_SUFFIXES, kohya_slice, kohya_source
 from tests.training.knobs.test_knobs import script_defaults
 
@@ -50,8 +52,9 @@ def _free_device():
     """After each test: unreachable tensors collected, the allocator's cache released."""
     yield
     gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    mod = device_module(default_type())
+    if mod is not None and mod.is_available():
+        mod.empty_cache()
 
 
 @pytest.fixture(scope="session")
@@ -166,12 +169,14 @@ def real_batch(weights_root, dataset_slice) -> RealBatch:
     )
 
 
-def real_knobs(weights_root: Path, dataset: Path, out: Path, **overrides) -> dict:
+def real_knobs(
+    weights_root: Path, dataset: Path, out: Path, *, device: str = "cuda", **overrides
+) -> dict:
     """The train script's defaults for a short real run on `dataset` (kohya source,
     artist from the folder, online caches, the text encoder streamed) in the card's
     16-bit precision (`card_precision`)."""
     k = script_defaults()
-    k.update(card_precision())
+    k.update(card_precision(device))
     k.update(
         WEIGHTS=str(weights_root / "base"),
         VARIANT="base",

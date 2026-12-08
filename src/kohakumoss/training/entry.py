@@ -436,6 +436,10 @@ def worker(
         parts.restore(ckpt.load(resume), state)
         built.engines.after_restore()
         logger.resume_at(state.step)
+        for callback in rank_cbs:
+            resume_report = getattr(callback, "resume_at", None)
+            if resume_report is not None:
+                resume_report(state)
     driver = build_driver(
         ctx, batcher, normalizer, runner, ckpt, parts, accumulate, engine
     )

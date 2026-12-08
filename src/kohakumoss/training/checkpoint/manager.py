@@ -107,6 +107,9 @@ class CheckpointManager:
         self._clear(partial)
         _barrier()
         rng = capture_rng(parts["step_rng"], self.devices)
+        # Token totals and loader state can differ across data-parallel ranks.
+        # Keep them alongside each rank's RNG; state.json remains the shared marker.
+        rng["rank_state"] = parts.get("state", {})
         own = f"rank {self.rank}'s files of step {step}"
         ok = _written(own, self._rank_files, partial, rng, parts.get("optim_rank"))
         if not ranks_agree("checkpoint-ranks", ok):
@@ -196,6 +199,8 @@ class CheckpointManager:
         """The checkpoint's parts; this rank's RNG is restored, its step generators'
         states returned as `step_rng`."""
         ckpt = load_checkpoint(path)
-        ckpt["step_rng"] = restore_rng(load_rng(path, self.rank), self.devices)
+        rng = load_rng(path, self.rank)
+        ckpt["step_rng"] = restore_rng(rng, self.devices)
+        ckpt["state"].update(rng.get("rank_state", {}))
         ckpt["optim_rank"] = load_optim_rank(path, self.rank)
         return ckpt

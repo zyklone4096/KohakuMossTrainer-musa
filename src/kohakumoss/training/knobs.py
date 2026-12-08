@@ -73,7 +73,7 @@ KNOWN = frozenset(
     CAPTION TEXT_DROP LATENT_CACHE TEXT_CACHE CACHE_DTYPE CACHE_DIR CAPTION_VARIANTS FLIP
     NUM_WORKERS SEED ALGO PRESET DIM ALPHA ALGO_KWARGS DORA DORA_DETACH DROPOUT
     ADAPTER_MODE TRAIN_NORMS TIMESTEP TIMESTEP_KWARGS LOSS LOSS_KWARGS OPTIMIZER LR
-    BETAS EPS WEIGHT_DECAY WD_RULES SCHEDULE GRAD_CLIP EMA PRECISION KEEP_FP32 FP16_FIX
+    BETAS EPS WEIGHT_DECAY WD_RULES DECAY_TO_ONE SCHEDULE GRAD_CLIP EMA PRECISION KEEP_FP32 FP16_FIX
     FP16_FIX_KWARGS
     MEMORY_PROFILE MEMORY_AUTO_FORCE MEMORY_OVERRIDES STEP_RELEASE PARALLEL DIST_BACKEND DEVICES
     PIPELINE_SCHEDULE PIPELINE_SPLIT TRACE_STEPS PROFILE_STEPS FSDP_REDUCE FSDP_RESHARD
@@ -231,9 +231,21 @@ def _value_problems(k: dict) -> list[str]:
     if default_device_type() == "musa" and k["COMPILE"] != "off":
         p.append("MUSA currently requires COMPILE='off'")
     if default_device_type() == "musa" and k["PARALLEL"] != "none":
-        p.append(
-            "MUSA currently supports PARALLEL='none'; multi-device engines are unverified"
-        )
+        if k["PARALLEL"] != "ddp":
+            p.append("MUSA supports PARALLEL='none' or the verified resident DDP path")
+        elif (
+            k["ALGO"] != "full"
+            or k["OPTIMIZER"] != "adamw"
+            or k["DDP_BACKEND"] != "kohakumoss"
+            or dist_backend(k) != "mccl"
+            or k["PRECISION"] != "bf16"
+        ):
+            p.append(
+                "MUSA DDP requires full BF16 AdamW with DDP_BACKEND='kohakumoss' "
+                "and DIST_BACKEND='mccl' (or 'auto')"
+            )
+    if not isinstance(k.get("DECAY_TO_ONE", True), bool):
+        p.append("DECAY_TO_ONE must be a bool")
     if k["VARIANT"] not in PRESETS:
         p.append(f"VARIANT={k['VARIANT']!r} not in {sorted(PRESETS)}")
     if not k["WEIGHTS"]:
@@ -334,6 +346,22 @@ def plan_problems(k: dict, plan: MemoryPlan) -> list[str]:
     OPTIMIZER, COMPILE). See docs/guides/multi-gpu.md for the supported matrix."""
     p = []
     opt = k["OPTIMIZER"]
+    if (
+        default_device_type() == "musa"
+        and k["PARALLEL"] == "ddp"
+        and (
+            plan.stream != "off"
+            or plan.fused_step
+            or plan.optim_state != "stream"
+            or not plan.grad_offload
+            or plan.checkpoint != "block"
+            or plan.pinned
+        )
+    ):
+        p.append(
+            "MUSA DDP requires resident weights, block checkpointing, streamed "
+            "AdamW states, gradient offload, pinned=False and fused_step=False"
+        )
     if opt != "adamw" and plan.optim_state != "gpu":
         p.append(
             f"optim_state={plan.optim_state!r} places AdamW states; OPTIMIZER={opt!r} "
